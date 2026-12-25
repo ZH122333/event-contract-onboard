@@ -228,6 +228,21 @@ def run_session(sid, token, amt_btc, amt_eth, coin_scope):
             ctx = browser.new_context(user_agent=UA, locale='zh-CN',
                                       viewport={'width': 1280, 'height': 900})
             page = ctx.new_page()
+            netlog = []
+            def _on_resp(r):
+                try:
+                    u = r.url
+                    low = u.lower()
+                    if any(k in low for k in ('qr', 'login', 'auth', 'bapi/accounts', 'sapi')):
+                        it = {'u': u[:170], 's': r.status}
+                        if 'qr' in low or 'login' in low:
+                            try: it['b'] = (r.text() or '')[:220]
+                            except Exception: pass
+                        netlog.append(it)
+                        if len(netlog) > 40: del netlog[:-40]
+                except Exception:
+                    pass
+            page.on('response', _on_resp)
             try:
                 resp = page.goto(LOGIN_URL, wait_until='domcontentloaded', timeout=30000)
                 http_status = resp.status if resp else 0
@@ -287,7 +302,8 @@ def run_session(sid, token, amt_btc, amt_eth, coin_scope):
                         wd = {'url': page.url[:120], 'title': (page.title() or '')[:80],
                               'cookies': sorted(set(c['name'] for c in cookies))[:25],
                               'p20t': bool(p20t), 'csrf': bool(csrf),
-                              'body': (page.inner_text('body') or '').replace('\n', ' ')[:160]}
+                              'body': (page.inner_text('body') or '').replace('\n', ' ')[:160],
+                              'net': list(netlog[-18:])}
                         s['diag'] = dict(s.get('diag') or {}, wait=wd)
                     except Exception:
                         pass
