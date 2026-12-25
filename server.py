@@ -177,10 +177,19 @@ def run_session(sid, token, amt_btc, amt_eth, coin_scope):
                            'qrSel': qr_sel, 'dom': dom})
             if blocked:
                 browser.close(); return
-            # 轮询等待朋友扫码登录成功
+            # 轮询等待朋友扫码登录成功（币安二维码会定时刷新，同步更新给前端）
             deadline = now() + TTL - 8
+            loop_i = 0
             while now() < deadline and SESS.get(sid):
                 page.wait_for_timeout(2000)
+                loop_i += 1
+                if loop_i % 4 == 0:
+                    try:
+                        nq, _ = find_qr(page)
+                        if nq and nq != s.get('qr'):
+                            s['qr'] = nq
+                    except Exception:
+                        pass
                 try:
                     cookies = ctx.cookies('https://www.binance.com')
                 except Exception:
@@ -243,14 +252,14 @@ code{background:#242b35;padding:1px 5px;border-radius:4px;font-size:12px}
   <div id="qr"></div><div class="msg" id="msg"></div><pre id="diag" style="font-size:11px;color:#7f8792;white-space:pre-wrap"></pre>
 </div>
 <script>
-let sid='',timer=null;
+let sid='',timer=null,lastQr='';
 const $=id=>document.getElementById(id);
 $('ab').value=QUOTE_BTC; $('ae').value=QUOTE_ETH; $('scope').value=QUOTE_SCOPE;
 function poll(){
   if(!sid) return;
   fetch('/status?id='+encodeURIComponent(sid)+'&key='+encodeURIComponent($('key').value))
    .then(r=>r.json()).then(d=>{
-    if(d.qr && !$('qr').innerHTML) $('qr').innerHTML='<img src="data:image/png;base64,'+d.qr+'">';
+    if(d.qr && d.qr!==lastQr){lastQr=d.qr;$('qr').innerHTML='<img src="data:image/png;base64,'+d.qr+'">';}
     if(d.diag) $('diag').textContent='诊断: '+JSON.stringify(d.diag);
     const m=$('msg');
     if(d.status==='waiting'){m.className='msg warn';m.textContent='② 请朋友用币安 App「扫一扫」确认登录，成功后自动入库…';timer=setTimeout(poll,2000);}
@@ -261,7 +270,7 @@ function poll(){
    }).catch(()=>{timer=setTimeout(poll,3000);});
 }
 $('go').onclick=()=>{
-  if(timer) clearTimeout(timer); $('qr').innerHTML=''; $('diag').textContent='';
+  if(timer) clearTimeout(timer); $('qr').innerHTML=''; lastQr=''; $('diag').textContent='';
   $('go').disabled=true; $('out').style.display='block';
   $('msg').className='msg warn'; $('msg').textContent='正在打开币安官方登录页…';
   fetch('/start',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({
