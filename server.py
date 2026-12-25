@@ -245,7 +245,7 @@ def run_session(sid, token, amt_btc, amt_eth, coin_scope):
             # 自动切到「扫码登录」并取官方二维码
             qr_b64, qr_sel, switched, dom = ensure_qr(page)
             s.update(status='waiting' if not blocked else 'blocked',
-                     qr=qr_b64, qrSel=qr_sel,
+                     qr=qr_b64, qrSel=qr_sel, qrAt=now(),
                      diag={'http': http_status, 'title': title[:120], 'url': url[:160],
                            'blocked': blocked, 'switched': switched,
                            'qrSel': qr_sel, 'dom': dom})
@@ -260,22 +260,37 @@ def run_session(sid, token, amt_btc, amt_eth, coin_scope):
             while now() < deadline and SESS.get(sid):
                 page.wait_for_timeout(2000)
                 loop_i += 1
-                if loop_i % 4 == 0:
+                if loop_i % 6 == 0:
                     try:
                         nq, _ = find_qr(page)
+                        # 连续两次不同才更新，避免 canvas 重绘抖动把已截图给朋友的二维码换掉
                         if nq and nq != s.get('qr'):
-                            s['qr'] = nq
+                            if s.get('candQr') == nq and now() - s.get('qrAt', 0) >= 20:
+                                s['qr'] = nq; s['qrAt'] = now(); s['candQr'] = ''
+                            else:
+                                s['candQr'] = nq
+                        else:
+                            s['candQr'] = ''
                     except Exception:
                         pass
                 try:
-                    cookies = ctx.cookies('https://www.binance.com')
+                    cookies = ctx.cookies()
                 except Exception:
                     continue
                 m = {c['name']: c['value'] for c in cookies
-                     if c['name'] in ('p20t', 'csrftoken', 'cr00')}
+                     if c['name'] in ('p20t', 'csrftoken', 'cr00', 'csrf')}
                 p20t = m.get('p20t') or ''
-                csrf = m.get('csrftoken') or m.get('cr00') or ''
-                csrf_name = 'csrftoken' if m.get('csrftoken') else 'cr00'
+                csrf = m.get('csrftoken') or m.get('cr00') or m.get('csrf') or ''
+                csrf_name = 'csrftoken' if m.get('csrftoken') else ('cr00' if m.get('cr00') else 'csrf')
+                if loop_i % 3 == 1:
+                    try:
+                        wd = {'url': page.url[:120], 'title': (page.title() or '')[:80],
+                              'cookies': sorted(set(c['name'] for c in cookies))[:25],
+                              'p20t': bool(p20t), 'csrf': bool(csrf),
+                              'body': (page.inner_text('body') or '').replace('\n', ' ')[:160]}
+                        s['diag'] = dict(s.get('diag') or {}, wait=wd)
+                    except Exception:
+                        pass
                 if re.match(r'^web\.[A-Za-z0-9._-]{8,}$', p20t) and len(csrf) >= 8:
                     cred = 'p20t=' + p20t + '; ' + csrf_name + '=' + csrf
                     # 凭证绝不写日志，只在内存中传给 /auto/add
