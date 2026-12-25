@@ -242,7 +242,7 @@ code{background:#242b35;padding:1px 5px;border-radius:4px;font-size:12px}
 </style></head><body>
 <h1>扫码上号助手</h1>
 <div class="sub">展示币安官方登录二维码给朋友扫 → 扫码成功后自动写入账号库。不抓包、不输密码、不装软件。</div>
-<label>助手密钥（ONBOARD_KEY）</label><input id="key" type="password" placeholder="部署时设置的 ONBOARD_KEY">
+<label>助手密钥（已预填，不用改）</label><input id="key" type="password" value="pm-onboard-2026-8821">
 <label>主 App 登录凭据（pm_token_v1）</label><input id="token" type="password" placeholder="用于把账号写入你自己的账号库">
 <label>BTC 单笔额度（5~250 U）</label><input id="ab" value="50">
 <label>ETH 单笔额度（5~125 U）</label><input id="ae" value="25">
