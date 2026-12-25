@@ -401,6 +401,17 @@ class H(BaseHTTPRequestHandler):
         p = self.path.split('?')[0]
         if p == '/ping':
             return self.send(200, {'ok': True, 'service': 'event-contract-onboard', 'keyReady': bool(KEY)})
+        if p == '/cancel':
+            q = {}
+            for part in self.path.split('?', 1)[1].split('&') if '?' in self.path else []:
+                if '=' in part:
+                    a, b = part.split('=', 1)
+                    q[a] = urllib.parse.unquote(b)
+            if not self.auth(q.get('key', '')): return self.send(401, {'ok': False, 'error': 'bad_key'})
+            with LOCK:
+                n = len(SESS)
+                SESS.clear()
+            return self.send(200, {'ok': True, 'cleared': n})
         if p == '/':
             return self.send(200, PAGE.encode('utf-8'), 'text/html; charset=utf-8')
         if p == '/status':
