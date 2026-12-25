@@ -44,6 +44,34 @@ QR_SWITCH_SELS = [
     '[data-testid*="qr" i]', '[class*="qr-tab" i]', '[class*="qrcode-tab" i]',
 ]
 
+def qr_candidates(page):
+    """列出所有可能承载二维码的 canvas/img，用于定位真正的二维码元素。"""
+    out = []
+    try:
+        items = page.eval_on_selector_all(
+            'canvas, img',
+            'els => els.map((e,i)=>{const r=e.getBoundingClientRect();'
+            'return {i, tag:e.tagName, cls:(e.className||"").toString().slice(0,120),'
+            'id:e.id||"", alt:e.alt||"", src:(e.src||"").slice(0,120),'
+            'w:Math.round(r.width), h:Math.round(r.height),'
+            'pcls:(e.parentElement&&(e.parentElement.className||"").toString().slice(0,120))||"",'
+            'pid:(e.parentElement&&e.parentElement.id)||"",'
+            'vis:!!(r.width&&r.height&&getComputedStyle(e).visibility!=="hidden")};})')
+    except Exception:
+        return out
+    for it in items:
+        if not it.get('vis') or it.get('w', 0) < 40 or it.get('h', 0) < 40:
+            continue
+        sel = 'canvas' if it['tag'] == 'CANVAS' else 'img'
+        try:
+            el = page.locator(sel).nth(it['i'])
+            if el.count() and el.is_visible():
+                it['shot'] = base64.b64encode(el.screenshot(timeout=3000)).decode('ascii')
+        except Exception:
+            pass
+        out.append(it)
+    return out[:12]
+
 def find_qr(page):
     for sel in QR_FIND_SELS:
         try:
@@ -348,7 +376,8 @@ class H(BaseHTTPRequestHandler):
                     return self.send(200, {'ok': True, 'http': st, 'title': title,
                                            'qrFound': bool(qr_b64), 'qrSel': qr_sel,
                                            'switched': switched, 'body': txt,
-                                           'dom': dom, 'qr': qr_b64[:300000]})
+                                           'dom': dom, 'qr': qr_b64[:300000],
+                                           'cands': qr_candidates(pg)})
             except Exception as e:
                 return self.send(200, {'ok': False, 'error': str(e)[:150]})
         if p == '/start':
