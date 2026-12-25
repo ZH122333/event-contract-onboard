@@ -35,8 +35,46 @@ def post_add(token, cred, amt_btc, amt_eth, coin_scope):
     with urllib.request.urlopen(req, timeout=12) as r:
         return json.loads(r.read().decode('utf-8', 'replace'))
 
-QR_FIND_SELS = ['canvas', 'img[src*="qr" i]', '[class*="qrcode" i]',
+QR_FIND_SELS = ['[class*="qrcode" i] canvas', '[class*="qr-code" i] canvas',
+                '[data-testid*="qr" i] canvas', '[class*="qrcode" i] img',
+                'canvas', 'img[src*="qr" i]', '[class*="qrcode" i]',
                 '[class*="qr-code" i]', '[data-testid*="qr" i]', 'img[alt*="qr" i]']
+
+def is_qr_like(raw):
+    """校验截图是否真二维码：近正方形 + 黑白比例 + 三个 1:1:3:1:1 定位图案。"""
+    try:
+        import cv2, numpy as np
+        im = cv2.imdecode(np.frombuffer(raw, dtype=np.uint8), cv2.IMREAD_COLOR)
+        if im is None: return False, 'noimg'
+        h, w = im.shape[:2]
+        if h < 80 or w < 80 or abs(h - w) > max(12, 0.15 * max(h, w)):
+            return False, 'size %dx%d' % (w, h)
+        b = (cv2.cvtColor(im, cv2.COLOR_BGR2GRAY) < 128).astype(np.uint8)
+        ratio = float(b.mean())
+        if not (0.28 <= ratio <= 0.72): return False, 'ratio %.2f' % ratio
+        N = min(h, w)
+        unit = max(2, N // 29)
+        L = 7 * unit
+        def pat(line):
+            bl = [float(line[i*unit:(i+1)*unit].mean()) for i in range(7)]
+            return all(bl[i] > 0.60 for i in (0, 2, 3, 4, 6)) and all(bl[i] < 0.40 for i in (1, 5))
+        def finder_at(y, x):
+            if y + L > h or x + L > w: return False
+            return pat(b[y + 3*unit, x:x+L]) and pat(b[y:y+L, x + 3*unit])
+        zones = [('TL', (0, max(0, min(N//3, h-L))), (0, max(0, min(N//3, w-L)))),
+                 ('TR', (0, max(0, min(N//3, h-L))), (max(0, w-N//3), max(0, w-L))),
+                 ('BL', (max(0, h-N//3), max(0, h-L)), (0, max(0, min(N//3, w-L))))]
+        hits = []
+        for name, yr, xr in zones:
+            ok = False
+            for y in range(yr[0], yr[1] + 1):
+                for x in range(xr[0], xr[1] + 1):
+                    if finder_at(y, x): ok = True; break
+                if ok: break
+            if ok: hits.append(name)
+        return len(hits) >= 3, 'finders=%s ratio=%.2f size=%dx%d' % (hits, ratio, w, h)
+    except Exception as e:
+        return False, 'err ' + str(e)[:80]
 QR_SWITCH_SELS = [
     'text=扫码登录', 'text=二维码登录', 'text=使用二维码登录', 'text=Scan to Log In',
     'text=QR Code', 'text=扫码', '[aria-label*="QR" i]', '[aria-label*="扫码" i]',
@@ -46,19 +84,21 @@ QR_SWITCH_SELS = [
 
 def qr_candidates(page):
     """列出所有可能承载二维码的 canvas/img，用于定位真正的二维码元素。"""
-    out = []
+    out, err = [], ''
+    js = """els => els.map((e,i) => {
+      const r = e.getBoundingClientRect();
+      const cs = getComputedStyle(e);
+      return {i, tag:e.tagName, cls:String(e.className||'').slice(0,120),
+        id:e.id||'', alt:e.alt||'', src:String(e.src||'').slice(0,120),
+        w:Math.round(r.width), h:Math.round(r.height),
+        pcls:String((e.parentElement&&e.parentElement.className)||'').slice(0,120),
+        pid:(e.parentElement&&e.parentElement.id)||'',
+        vis: !!(r.width && r.height && cs.visibility !== 'hidden' && cs.display !== 'none')};
+    })"""
     try:
-        items = page.eval_on_selector_all(
-            'canvas, img',
-            'els => els.map((e,i)=>{const r=e.getBoundingClientRect();'
-            'return {i, tag:e.tagName, cls:(e.className||"").toString().slice(0,120),'
-            'id:e.id||"", alt:e.alt||"", src:(e.src||"").slice(0,120),'
-            'w:Math.round(r.width), h:Math.round(r.height),'
-            'pcls:(e.parentElement&&(e.parentElement.className||"").toString().slice(0,120))||"",'
-            'pid:(e.parentElement&&e.parentElement.id)||"",'
-            'vis:!!(r.width&&r.height&&getComputedStyle(e).visibility!=="hidden")};})')
-    except Exception:
-        return out
+        items = page.eval_on_selector_all('canvas, img', js)
+    except Exception as e:
+        return [{'err': str(e)[:200]}]
     for it in items:
         if not it.get('vis') or it.get('w', 0) < 40 or it.get('h', 0) < 40:
             continue
@@ -67,19 +107,31 @@ def qr_candidates(page):
             el = page.locator(sel).nth(it['i'])
             if el.count() and el.is_visible():
                 it['shot'] = base64.b64encode(el.screenshot(timeout=3000)).decode('ascii')
-        except Exception:
-            pass
+        except Exception as e:
+            it['shotErr'] = str(e)[:100]
         out.append(it)
     return out[:12]
 
 def find_qr(page):
+    """只返回通过结构校验的真二维码，绝不把别的 canvas 或整页截图当二维码。"""
+    tried = []
     for sel in QR_FIND_SELS:
         try:
-            el = page.locator(sel).first
-            if el.count() > 0 and el.is_visible():
-                box = el.bounding_box()
-                if box and box['width'] >= 80 and box['height'] >= 80:
-                    return base64.b64encode(el.screenshot(timeout=4000)).decode('ascii'), sel
+            loc = page.locator(sel)
+            cnt = min(loc.count(), 8)
+            for i in range(cnt):
+                el = loc.nth(i)
+                try:
+                    if not el.is_visible(): continue
+                    box = el.bounding_box()
+                    if not box or box['width'] < 80 or box['height'] < 80: continue
+                    raw = el.screenshot(timeout=4000)
+                    ok, why = is_qr_like(raw)
+                    tried.append({'sel': sel, 'i': i, 'ok': ok, 'why': why})
+                    if ok:
+                        return base64.b64encode(raw).decode('ascii'), '%s#%d' % (sel, i)
+                except Exception:
+                    continue
         except Exception:
             continue
     return '', ''
@@ -160,12 +212,6 @@ def ensure_qr(page):
                 if qr_b64: break
             except Exception:
                 continue
-    if not qr_b64:
-        try:
-            qr_b64 = base64.b64encode(page.screenshot(timeout=4000)).decode('ascii')
-            qr_sel = 'fullpage'
-        except Exception:
-            pass
     d = page_diag(page)
     d['dismissedCookie'] = dismissed
     return qr_b64, qr_sel, switched, d
@@ -204,6 +250,9 @@ def run_session(sid, token, amt_btc, amt_eth, coin_scope):
                            'blocked': blocked, 'switched': switched,
                            'qrSel': qr_sel, 'dom': dom})
             if blocked:
+                browser.close(); return
+            if not qr_b64:
+                s.update(status='error', error='未识别到币安官方二维码，请点「刷新 / 重新生成二维码」重试')
                 browser.close(); return
             # 轮询等待朋友扫码登录成功（币安二维码会定时刷新，同步更新给前端）
             deadline = now() + TTL - 8
