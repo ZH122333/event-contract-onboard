@@ -1,0 +1,19 @@
+services:
+  - type: web
+    name: event-contract-onboard
+    runtime: docker
+    plan: free
+    region: singapore
+    healthCheckPath: /ping
+    dockerfilePath: ./Dockerfile
+    envVars:
+      - key: ONBOARD_KEY
+        sync: false
+      - key: WORKER_URL
+        value: https://signal.sjhy.club
+      - key: AMT_BTC
+        value: "50"
+      - key: AMT_ETH
+        value: "25"
+      - key: COIN_SCOPE
+        value: BOTH
