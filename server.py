@@ -93,31 +93,43 @@ def dismiss_cookie(page):
     for sel in ['button:has-text("全部拒绝")', 'button:has-text("接受所有 Cookie")',
                 'button:has-text("全部允许")', 'button[aria-label*="Reject All" i]']:
         try:
-            el = page.locator(sel).first
-            if el.count() and el.is_visible():
-                el.click(timeout=2000)
-                page.wait_for_timeout(800)
-                return sel
+            loc = page.locator(sel)
+            for i in range(min(loc.count(), 5)):
+                el = loc.nth(i)
+                if el.is_visible():
+                    el.click(timeout=2000, force=True)
+                    page.wait_for_timeout(800)
+                    return sel
         except Exception:
             continue
-    return ''
+    # 兜底：直接隐藏 OneTrust 弹窗容器
+    try:
+        page.evaluate("() => { const e=document.getElementById('onetrust-consent-sdk'); if(e) e.style.display='none'; }")
+        return 'hide_onetrust'
+    except Exception:
+        return ''
 
 def ensure_qr(page):
-    """币安登录页默认邮箱/手机号登录，关 Cookie 弹窗后尝试切到扫码登录。"""
+    """币安登录页默认邮箱/手机号登录，关 Cookie 弹窗后点「二维码登录」图标。"""
     dismissed = dismiss_cookie(page)
     qr_b64, qr_sel = find_qr(page)
     switched = ''
     if not qr_b64:
-        for sel in QR_SWITCH_SELS[:10]:
+        # 实测 v1.5 诊断: 入口为 aria-label='二维码登录' 的 DIV, 位于 .qr-login-entry 内
+        for sel in ['[aria-label="二维码登录"]', '.qr-login-entry [aria-label*="二维码"]',
+                    '.qr-login-entry', '.qrcode-login-popup'] + QR_SWITCH_SELS:
             try:
-                el = page.locator(sel).first
-                if el.count() > 0 and el.is_visible():
-                    el.click(timeout=1500)
-                    switched = sel
-                    page.wait_for_timeout(1800)
-                    qr_b64, qr_sel = find_qr(page)
-                    if qr_b64:
-                        break
+                loc = page.locator(sel)
+                for i in range(min(loc.count(), 3)):
+                    el = loc.nth(i)
+                    if el.is_visible():
+                        el.click(timeout=2000, force=True)
+                        switched = sel
+                        page.wait_for_timeout(2500)
+                        qr_b64, qr_sel = find_qr(page)
+                        if qr_b64:
+                            break
+                if qr_b64: break
             except Exception:
                 continue
     if not qr_b64:
