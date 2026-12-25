@@ -60,7 +60,7 @@ def page_diag(page):
     try:
         buttons = page.eval_on_selector_all(
             'button, a[role="button"], [role="tab"]',
-            'els => els.slice(0,40).map(e=>({t:(e.innerText||"").trim().slice(0,40),'
+            'els => els.slice(0,60).map(e=>({t:(e.innerText||"").trim().slice(0,40),'
             'a:e.getAttribute("aria-label")||"",ti:e.getAttribute("title")||""}))'
             '.filter(x=>x.t||x.a||x.ti)')
     except Exception:
@@ -70,20 +70,51 @@ def page_diag(page):
             'img', 'els => els.slice(0,20).map(e=>({alt:e.alt||"",src:(e.src||"").slice(0,110)}))')
     except Exception:
         imgs = []
-    return {'buttons': buttons[:30], 'imgs': imgs[:15]}
+    try:
+        frames = page.eval_on_selector_all('iframe', 'els => els.map(e=>(e.src||"").slice(0,140))')
+    except Exception:
+        frames = []
+    try:
+        qr_hits = page.eval_on_selector_all(
+            '*',
+            'els => els.filter(e=>{const s=((e.className||"").toString()+" "+(e.id||"")+" "'
+            '+(e.getAttribute("aria-label")||"")+" "+(e.getAttribute("title")||"")'
+            '+" "+(e.getAttribute("data-testid")||"")).toLowerCase();'
+            'return /qr|scan|二维码|扫码/.test(s);}).slice(0,25).map(e=>({tag:e.tagName,'
+            'cls:(e.className||"").toString().slice(0,80),id:e.id||"",'
+            'aria:e.getAttribute("aria-label")||"",t:(e.innerText||"").trim().slice(0,40)}))')
+    except Exception:
+        qr_hits = []
+    return {'buttons': buttons[:40], 'imgs': imgs[:15],
+            'frames': frames[:10], 'qrHits': qr_hits}
+
+def dismiss_cookie(page):
+    """关掉 OneTrust Cookie 同意弹窗，避免遮挡登录区。"""
+    for sel in ['button:has-text("全部拒绝")', 'button:has-text("接受所有 Cookie")',
+                'button:has-text("全部允许")', 'button[aria-label*="Reject All" i]']:
+        try:
+            el = page.locator(sel).first
+            if el.count() and el.is_visible():
+                el.click(timeout=2000)
+                page.wait_for_timeout(800)
+                return sel
+        except Exception:
+            continue
+    return ''
 
 def ensure_qr(page):
-    """币安登录页默认邮箱/手机号登录，先点扫码切换再取二维码。"""
+    """币安登录页默认邮箱/手机号登录，关 Cookie 弹窗后尝试切到扫码登录。"""
+    dismissed = dismiss_cookie(page)
     qr_b64, qr_sel = find_qr(page)
     switched = ''
     if not qr_b64:
-        for sel in QR_SWITCH_SELS:
+        for sel in QR_SWITCH_SELS[:10]:
             try:
                 el = page.locator(sel).first
                 if el.count() > 0 and el.is_visible():
-                    el.click(timeout=3000)
+                    el.click(timeout=1500)
                     switched = sel
-                    page.wait_for_timeout(3000)
+                    page.wait_for_timeout(1800)
                     qr_b64, qr_sel = find_qr(page)
                     if qr_b64:
                         break
@@ -91,11 +122,13 @@ def ensure_qr(page):
                 continue
     if not qr_b64:
         try:
-            qr_b64 = base64.b64encode(page.screenshot(timeout=6000)).decode('ascii')
+            qr_b64 = base64.b64encode(page.screenshot(timeout=4000)).decode('ascii')
             qr_sel = 'fullpage'
         except Exception:
             pass
-    return qr_b64, qr_sel, switched, page_diag(page)
+    d = page_diag(page)
+    d['dismissedCookie'] = dismissed
+    return qr_b64, qr_sel, switched, d
 
 def run_session(sid, token, amt_btc, amt_eth, coin_scope):
     s = SESS.get(sid)
@@ -284,7 +317,7 @@ class H(BaseHTTPRequestHandler):
                     return self.send(200, {'ok': True, 'http': st, 'title': title,
                                            'qrFound': bool(qr_b64), 'qrSel': qr_sel,
                                            'switched': switched, 'body': txt,
-                                           'dom': dom})
+                                           'dom': dom, 'qr': qr_b64[:300000]})
             except Exception as e:
                 return self.send(200, {'ok': False, 'error': str(e)[:150]})
         if p == '/start':
