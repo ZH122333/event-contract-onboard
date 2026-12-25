@@ -289,9 +289,19 @@ class H(BaseHTTPRequestHandler):
         self.send_response(code)
         self.send_header('content-type', ctype)
         self.send_header('cache-control', 'no-store')
+        self.send_header('access-control-allow-origin', '*')
+        self.send_header('access-control-allow-methods', 'GET,POST,OPTIONS')
+        self.send_header('access-control-allow-headers', 'content-type')
         self.send_header('content-length', str(len(b)))
         self.end_headers()
         self.wfile.write(b)
+    def do_OPTIONS(self):
+        self.send_response(204)
+        self.send_header('access-control-allow-origin', '*')
+        self.send_header('access-control-allow-methods', 'GET,POST,OPTIONS')
+        self.send_header('access-control-allow-headers', 'content-type')
+        self.send_header('content-length', '0')
+        self.end_headers()
     def auth(self, key):
         return bool(KEY) and bool(key) and key == KEY
     def do_GET(self):
