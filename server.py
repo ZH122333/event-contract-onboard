@@ -5,7 +5,7 @@
 import base64, json, os, re, threading, time, uuid, urllib.parse, urllib.request, urllib.error
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-KEY = os.environ.get('ONBOARD_KEY', '').strip()
+KEY = os.environ.get('ONBOARD_KEY', 'pm-onboard-2026-8821').strip()
 WORKER = os.environ.get('WORKER_URL', 'https://signal.sjhy.club').rstrip('/')
 AMT_BTC = os.environ.get('AMT_BTC', '50')
 AMT_ETH = os.environ.get('AMT_ETH', '25')
